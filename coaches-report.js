@@ -113,6 +113,20 @@ window.apexOpenCoachesReport=function({game,tracked,opponent,fullCourt,offenseCo
 .court-page .court-card h2{margin-bottom:4px}
 .court-page .legend{margin:3px 0}
 footer{margin-top:auto}
+@media screen and (max-width: 1000px){
+ .toolbar{width:100%;padding:9px;position:sticky;left:0}
+ .toolbar>span{display:none}
+ .page{margin:12px auto;width:calc(100% - 16px)!important;min-height:0!important;padding:12px!important}
+ .page-title{align-items:start}
+ .cols,.report-comparison-grid,.halves,.court-page .halves{grid-template-columns:minmax(0,1fr)}
+ .glance-grid,.leaders{grid-template-columns:repeat(2,minmax(0,1fr))}
+ .box-page>.panel{overflow-x:auto}
+ .boxscore{min-width:650px}
+ .scoreboard{padding:10px;grid-template-columns:minmax(0,1fr) 55px minmax(0,1fr)}
+ .scoreboard .score-team b{white-space:normal;overflow-wrap:anywhere}
+ .glance-values strong{font-size:15px}
+ .court-page .court-card.full svg,.court-page .halves .court-card svg{max-height:none!important;width:100%!important;height:auto!important}
+}
 @page{size:letter landscape;margin:9mm}
 @media print{
  html,body{width:auto!important;min-width:0!important;margin:0!important}
@@ -125,7 +139,7 @@ footer{margin-top:auto}
 `
   ].join('\n');
 
-  const html='<!doctype html><html lang="en"><head><meta charset="utf-8"><title>'+esc(title)+'</title><style>'+style+'</style></head><body>'+
+  const html='<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>'+esc(title)+'</title><style>'+style+'</style></head><body>'+
     '<div class="toolbar"><a href="'+esc(returnUrl.href)+'" target="_top" id="back-to-game">← Back to Game</a><span>Coaches Report · Choose <b>Save as PDF</b> in the print dialog</span><button onclick="window.print()">Print / Save PDF</button></div>'+
     '<section class="page overview-page">'+header+'<div class="page-title"><div><p class="eyebrow">01 / MATCH SUMMARY</p><h1>Game Overview</h1></div><span class="page-title-tag">FINAL RESULT</span></div>'+
     '<div class="scoreboard"><div class="score-team"><small>TRACKED TEAM</small><b>'+us+'</b><strong>'+n(game.ourScore)+'</strong></div><div class="score-center"><span class="score-pill">FINAL</span><span class="score-separator">—</span></div><div class="score-team"><small>OPPONENT</small><b>'+them+'</b><strong>'+n(game.opponentScore)+'</strong></div></div>'+
