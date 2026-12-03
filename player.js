@@ -41,30 +41,12 @@ let inDemo = false;
   function average(stat) { return gameStats.length ? total(stat)/gameStats.length : null; }
   function playerName(p) { return `${p.first_name||''} ${p.last_name||''}`.trim() || p.name || 'Player'; }
   function statsForGame(g, playerEvents, allEvents) {
-    const shotsForPlayer = playerEvents.filter(e=>e.type==='shot');
-    const ft = playerEvents.filter(e=>e.type==='free_throw');
-    const three = shotsForPlayer.filter(e=>Number(e.points)===3);
-    const fgm = shotsForPlayer.filter(e=>e.made===true).length;
-    const fg3m = three.filter(e=>e.made===true).length;
-    const ftm = ft.filter(e=>e.made===true).length;
-    const pts = shotsForPlayer.reduce((sum,e)=>sum+(e.made?number(e.points):0),0)+ftm;
-    const reb = count(playerEvents,'offensive_rebound')+count(playerEvents,'defensive_rebound');
-    const totals = (allEvents||[]).reduce((acc,e)=>{
-      const p=e.made===false?0:number(e.points);
-      if(e.team==='us') acc.us+=p;
-      else if(e.team==='opponent') acc.opponent+=p;
-      return acc;
-    },{us:0,opponent:0});
-    const ourScore = g.team_score != null ? number(g.team_score) : totals.us;
-    const oppScore = g.opponent_score != null ? number(g.opponent_score) : totals.opponent;
-    return { id:g.id, date:g.date || g.game_date || g.scheduled_at,
-      opponent:g.opponent||'Opponent', location:g.location||'',
-      result: ourScore===oppScore?'T':ourScore>oppScore?'W':'L',
-      score:`${ourScore}–${oppScore}`,
-      pts,reb,ast:count(playerEvents,'assist'),stl:count(playerEvents,'steal'),blk:count(playerEvents,'block'),
-      tov:count(playerEvents,'turnover'),pf:count(playerEvents,'foul'),
-      fgm,fga:shotsForPlayer.length,fg3m,fg3a:three.length,ftm,fta:ft.length,
-      shotEvents:shotsForPlayer };
+    const core=window.ApexStatCore;
+    const stats=core.summarize(playerEvents);
+    const totals=(allEvents||[]).reduce((acc,e)=>{if(core.isOurs(e))acc.us+=core.score(e);else if(String(e.team).toLowerCase()==='opponent')acc.opponent+=core.score(e);return acc;},{us:0,opponent:0});
+    const ourScore=g.team_score!=null?number(g.team_score):totals.us;
+    const oppScore=g.opponent_score!=null?number(g.opponent_score):totals.opponent;
+    return {id:g.id,date:g.date||g.game_date||g.scheduled_at,opponent:g.opponent||'Opponent',location:g.location||'',result:ourScore===oppScore?'T':ourScore>oppScore?'W':'L',score:`${ourScore}–${oppScore}`,...stats,fg3m:stats.threeMade,fg3a:stats.threeAtt,shotEvents:playerEvents.filter(e=>e.type==='shot')};
   }
   function row(container,label,value){
     const wrap=document.createElement('div');wrap.className='stat-row';
@@ -303,19 +285,11 @@ tile.append(value, name, details);
     if(gError){setMessage(`Could not load completed games: ${gError.message}`);return;}
     const ids=(games||[]).map(g=>g.id);
     let allEvents=[];
-    if(ids.length){
-      // Chunk requests to avoid oversized URL query strings on longer seasons.
-      for(let i=0;i<ids.length;i+=50){
-        const chunk=ids.slice(i,i+50);
-        const {data,error}=await client.from('game_events').select('*').in('game_id',chunk);
-        if(error){setMessage(`Could not load game events: ${error.message}`);return;}
-        allEvents.push(...(data||[]));
-      }
-    }
+    try{allEvents=await window.ApexStatCore.loadEvents(client,ids);}catch(error){setMessage(`Could not load game events: ${error.message}`);return;}
     const byGame=new Map();for(const e of allEvents){if(!byGame.has(e.game_id))byGame.set(e.game_id,[]);byGame.get(e.game_id).push(e);}
-    careerGameStats=(games||[]).map(g=>{
+    careerGameStats=(games||[]).filter(g=>window.ApexStatCore.hasRecordedStats(byGame.get(g.id)||[])).map(g=>{
       const events=byGame.get(g.id)||[];
-      const mine=events.filter(e=>e.player_id===p.id&&e.team==='us');
+      const mine=events.filter(e=>String(e.player_id)===String(p.id)&&window.ApexStatCore.isOurs(e));
       return {...statsForGame(g,mine,events), seasonId:g.seasons_id || null};
     });
     gameStats=careerGameStats.filter(g=>!seasonId || String(g.seasonId)===String(seasonId));
@@ -334,7 +308,7 @@ const seasonGameIds=new Set(gameStats.map(g=>String(g.id)));
 teamShots = allEvents.filter(event =>
     seasonGameIds.has(String(event.game_id)) &&
     event.type === "shot" &&
-    event.team === "us" &&
+    window.ApexStatCore.isOurs(event) &&
     event.x != null &&
     event.y != null
 );
