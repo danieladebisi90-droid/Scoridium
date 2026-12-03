@@ -46,7 +46,7 @@ let inDemo = false;
     const totals=(allEvents||[]).reduce((acc,e)=>{if(core.isOurs(e))acc.us+=core.score(e);else if(String(e.team).toLowerCase()==='opponent')acc.opponent+=core.score(e);return acc;},{us:0,opponent:0});
     const ourScore=g.team_score!=null?number(g.team_score):totals.us;
     const oppScore=g.opponent_score!=null?number(g.opponent_score):totals.opponent;
-    return {id:g.id,date:g.date||g.game_date||g.scheduled_at,opponent:g.opponent||'Opponent',location:g.location||'',result:ourScore===oppScore?'T':ourScore>oppScore?'W':'L',score:`${ourScore}–${oppScore}`,...stats,fg3m:stats.threeMade,fg3a:stats.threeAtt,shotEvents:playerEvents.filter(e=>e.type==='shot')};
+    return {id:g.id,date:g.date||g.game_date||g.scheduled_at,opponent:g.opponent||'Opponent',location:g.location||'',result:ourScore===oppScore?'T':ourScore>oppScore?'W':'L',score:`${ourScore}–${oppScore}`,...stats,fg3m:stats.threeMade,fg3a:stats.threeAtt,shotEvents:playerEvents.filter(e=>e.type==='shot'&&!e.non_fga)};
   }
   function row(container,label,value){
     const wrap=document.createElement('div');wrap.className='stat-row';
@@ -307,7 +307,7 @@ shots = gameStats.flatMap(game => game.shotEvents);
 const seasonGameIds=new Set(gameStats.map(g=>String(g.id)));
 teamShots = allEvents.filter(event =>
     seasonGameIds.has(String(event.game_id)) &&
-    event.type === "shot" &&
+    event.type === "shot" && !event.non_fga &&
     window.ApexStatCore.isOurs(event) &&
     event.x != null &&
     event.y != null
