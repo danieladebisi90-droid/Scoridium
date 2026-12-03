@@ -166,34 +166,8 @@ async function loadSupabaseStatistics() {
    LOAD ALL GAME EVENTS — PAGINATED
    ========================================= */
 
-const events = [];
-const pageSize = 500;
-
-for (let offset = 0; ; offset += pageSize) {
-
-    const { data, error } = await supabaseClient
-        .from("game_events")
-        .select("*")
-        .in("game_id", gameIds)
-        .order("created_at", { ascending: true })
-        .order("id", { ascending: true })
-        .range(offset, offset + pageSize - 1);
-
-    if (error) {
-        console.error(
-            "Statistics events error:",
-            error
-        );
-        return;
-    }
-
-    events.push(...(data || []));
-
-    // We've retrieved the final page.
-    if (!data || data.length < pageSize) {
-        break;
-    }
-}
+let events;
+try{events=await window.ApexStatCore.loadEvents(supabaseClient,gameIds);}catch(error){console.error("Statistics events error:",error);return;}
 
 console.log(
     "Total game events loaded:",
@@ -291,16 +265,13 @@ console.log(
         // Final-score-only games have no player tracking data.
         // Keep them in the record/PPG, but never manufacture zero-value
         // player box scores or treat those zeros as observed performance.
-        const hasRecordedStats=gameEvents.some(e=>[
-          'shot','free_throw','assist','offensive_rebound','defensive_rebound',
-          'steal','block','turnover','foul'
-        ].includes(e.type));
+        const hasRecordedStats=window.ApexStatCore.hasRecordedStats(gameEvents);
 
         const plays = [];
 
         gameEvents.forEach(event => {
             const team = String(event.team ?? "").toLowerCase();
-            const isOurs = ["us", "our", "ours"].includes(team);
+            const isOurs = window.ApexStatCore.isOurs(event);
 
             const type = event.type;
             const made = event.made === true;
@@ -340,69 +311,11 @@ console.log(
                 ? playerMap.get(String(event.player_id))
                 : null;
 
-            if (player) {
-                switch (type) {
-                    case "shot":
-                        player.fga++;
-
-                        if (points === 3) {
-                            player.threeAtt++;
-                        }
-
-                        if (made) {
-                            player.fgm++;
-                            player.pts += points;
-
-                            if (points === 3) {
-                                player.threeMade++;
-                            }
-                        }
-                        break;
-
-                    case "free_throw":
-                        player.fta++;
-
-                        if (made) {
-                            player.ftm++;
-                            player.pts++;
-                        }
-                        break;
-
-                    case "offensive_rebound":
-                        player.oreb++;
-                        player.reb++;
-                        break;
-
-                    case "defensive_rebound":
-                        player.dreb++;
-                        player.reb++;
-                        break;
-
-                    case "assist":
-                        player.ast++;
-                        break;
-
-                    case "steal":
-                        player.stl++;
-                        break;
-
-                    case "block":
-                        player.blk++;
-                        break;
-
-                    case "turnover":
-                        player.tov++;
-                        break;
-
-                    case "foul":
-                        player.pf++;
-                        break;
-                }
-            }
+            if (player) window.ApexStatCore.addEvent(player,event);
 
             // Calculate points scored in each period.
             if (period >= 1 && period <= quarters.length) {
-                const score = made === false ? 0 : points;
+                const score = window.ApexStatCore.score(event);
 
                 if (
                     type === "shot" ||
