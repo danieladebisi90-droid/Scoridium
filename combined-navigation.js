@@ -201,10 +201,27 @@ if (teamMode) {
     return cur;
   };
   const seqValue=e=>orderById.has(String(e.id))?orderById.get(String(e.id)):null;
+  // Use one total ordering, including events that have not yet received a manual key.
+  // A linked non-scoring event cannot change the relative position of existing scoring roots.
+  let sequenceRanks=new Map();
+  function rebuildSequence(events){
+    sequenceRanks=new Map();
+    const periods=new Map();
+    for(const e of events){const p=Number(e.period)||1;if(!periods.has(p))periods.set(p,[]);periods.get(p).push(e);}
+    for(const group of periods.values()){
+      group.sort((a,b)=>String(a.created_at||'').localeCompare(String(b.created_at||''))||String(a.id).localeCompare(String(b.id)));
+      const baseline=new Map(group.map((e,i)=>[String(e.id),(i+1)*1024]));
+      for(const e of group){
+        const root=e.type==='free_throw'?e:rootFor(e,group);
+        const anchor=String(root?.id||e.id);
+        sequenceRanks.set(String(e.id),{key:orderById.get(anchor)??baseline.get(anchor),base:baseline.get(anchor),child:e.id===root?.id?0:1,own:baseline.get(String(e.id))});
+      }
+    }
+  }
   function sequenceSort(a,b){
-    const va=seqValue(a),vb=seqValue(b);
-    if(va!==null&&vb!==null&&va!==vb)return vb-va;
-    return String(b.created_at||b.id||'').localeCompare(String(a.created_at||a.id||''));
+    const x=sequenceRanks.get(String(a.id)),y=sequenceRanks.get(String(b.id));
+    if(x&&y)return y.key-x.key||y.base-x.base||y.child-x.child||y.own-x.own;
+    return String(b.created_at||'').localeCompare(String(a.created_at||''))||String(b.id).localeCompare(String(a.id));
   }
   async function commitOrder(){
     if(!orderReady){api.notify('Apply the Play-by-Play SQL migration first.');return;}
@@ -385,6 +402,7 @@ const list = $('av-cn-play-list');
 list.replaceChildren();
 
 
+rebuildSequence(events);
 const plays = events
   .filter(e => showAll || Number(e.period) === period)
   .slice()
