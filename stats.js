@@ -376,6 +376,7 @@ console.log(
             hasRecordedStats,
             trackedTotals:window.ApexStatCore.summarize(gameEvents.filter(window.ApexStatCore.isOurs)),
             opponentTotals:window.ApexStatCore.summarize(gameEvents.filter(e=>String(e.team).toLowerCase()==='opponent')),
+            opponentStatsRecorded:window.ApexStatCore.hasRecordedStats(gameEvents.filter(e=>String(e.team).toLowerCase()==='opponent')),
             shots,
             quarters,
             plays,
@@ -540,7 +541,9 @@ function renderAssistConnections(games){
 
 function renderTeam() {
   const games=filteredGames(), t=teamTotals(games), players=aggregatePlayers(games), gp=t.gp||1;
-  const overview=[['PPG',fmt(t.pts/gp)],['FG%',fmt(pct(t.fgm,t.fga))+'%'],['3P%',fmt(pct(t.threeMade,t.threeAtt))+'%'],['FT%',fmt(pct(t.ftm,t.fta))+'%'],['RPG',fmt(t.reb/gp)],['APG',fmt(t.ast/gp)],['SPG',fmt(t.stl/gp)],['BPG',fmt(t.blk/gp)]];
+  const recordedGames=games.filter(g=>g.hasRecordedStats!==false).length;
+  const statAvg=v=>recordedGames?fmt(v/recordedGames):'—';
+  const overview=[['PPG',fmt(t.pts/gp)],['FG%',fmt(pct(t.fgm,t.fga))+'%'],['3P%',fmt(pct(t.threeMade,t.threeAtt))+'%'],['FT%',fmt(pct(t.ftm,t.fta))+'%'],['RPG',statAvg(t.reb)],['APG',statAvg(t.ast)],['SPG',statAvg(t.stl)],['BPG',statAvg(t.blk)]];
   $('overview-cards').innerHTML=overview.map(([label,val])=>`<div class="metric"><span class="metric-label">${label}</span><div class="metric-value">${val}</div></div>`).join('');
   const rows=[['Points','pts'],['Field Goals Made','fgm'],['Field Goals Attempted','fga'],['Field Goal %','fgpct'],['3-Point Field Goals Made','threeMade'],['3-Point Field Goals Attempted','threeAtt'],['3-Point Percentage','threepct'],['Free Throws Made','ftm'],['Free Throws Attempted','fta'],['Free Throw Percentage','ftpct'],['Rebounds','reb'],['Offensive Rebounds','oreb'],['Defensive Rebounds','dreb'],['Assists','ast'],['Steals','stl'],['Blocks','blk'],['Turnovers','tov'],['Personal Fouls','pf'],['Points Allowed','allowed']];
   $('team-value-heading').textContent='TOTAL';
@@ -548,8 +551,9 @@ function renderTeam() {
     const percent=k.endsWith('pct');
     const v=k==='fgpct'?pct(t.fgm,t.fga):k==='threepct'?pct(t.threeMade,t.threeAtt):k==='ftpct'?pct(t.ftm,t.fta):t[k];
     const left=percent?fmt(v)+'%':v;
-    const right=percent?'—':fmt(v/gp);
-    return `<tr><td>${label}</td><td><strong>${left}</strong></td><td>${right}</td></tr>`;
+    const scoreStat=k==='pts'||k==='allowed';
+    const right=percent?'—':scoreStat?fmt(v/gp):statAvg(v);
+    return `<tr><td>${label}</td><td><strong>${left}</strong></td><td title="${percent?'Percentage from recorded attempts':scoreStat?t.gp:recordedGames} games included">${right}</td></tr>`;
   }).join('');
 
   const q=[0,1,2,3].map(i=>({us:games.reduce((v,g)=>v+number(g.quarters[i]?.us),0)/gp,op:games.reduce((v,g)=>v+number(g.quarters[i]?.opponent),0)/gp}));
@@ -830,7 +834,12 @@ function shootingHTML(g) {
   return `<div class="ring-grid">${[['FG%',t.fgm,t.fga,'#e9ac47'],['3PT%',t.threeMade,t.threeAtt,'#2678e8'],['FT%',t.ftm,t.fta,'#2aa452']].map(([k,m,a,color])=>`<div class="ring-item"><div class="ring" style="background:conic-gradient(${color} ${pct(m,a)}%,#e5eaf0 ${pct(m,a)}%)"><strong>${fmt(pct(m,a))}%</strong></div><b>${k}</b><small>${m}/${a}</small></div>`).join('')}</div>`;
 }
 function playsHTML(g){return `<ul class="play-list">${(g?.plays||[]).map(p=>`<li><strong>${escapeHTML(p.period??'')}</strong> ${escapeHTML(p.description??'')}</li>`).join('')||'<li>No play-by-play recorded</li>'}</ul>`;}
-function compareHTML(g){if(!g)return '';const t=teamTotals([g]);return [['Points',g.ourScore,g.opponentScore],['Rebounds',t.reb,0],['Assists',t.ast,0],['Steals',t.stl,0],['Blocks',t.blk,0]].map(([label,us,opp],i)=>`<div class="comparison"><div class="values"><strong>${label}: ${us}</strong><span>${i===0?opp:'Opponent not tracked'}</span></div><div class="compare-track"><div class="compare-fill" style="width:${i===0?pct(us,us+opp):100}%"></div></div></div>`).join('');}
+function compareHTML(g){
+ if(!g)return '';
+ const t=teamTotals([g]),o=g.opponentTotals;
+ const rows=[['Points',g.ourScore,g.opponentScore],['Rebounds',t.reb,o?.reb],['Assists',t.ast,o?.ast],['Steals',t.stl,o?.stl],['Blocks',t.blk,o?.blk],['Turnovers',t.tov,o?.tov],['Fouls',t.pf,o?.pf]];
+ return rows.map(([label,us,opp])=>{const available=opp!=null&&(label==='Points'||g.opponentStatsRecorded===true);return `<div class="comparison"><div class="values"><strong>${label}: ${us}</strong><span>${available?opp:'Not enough data available'}</span></div>${available?`<div class="compare-track"><div class="compare-fill" style="width:${us+opp?pct(us,us+opp):50}%"></div></div>`:''}</div>`;}).join('');
+}
 function summaryHTML(g,mode){if(g?.hasRecordedStats===false)return '<div class="empty">Not enough data available</div>';if(mode==='shooting')return shootingHTML(g);if(mode==='plays')return playsHTML(g);if(mode==='compare')return compareHTML(g);return boxHTML(g);}
 function renderGames(){
   const games=filteredGames().slice().sort((a,b)=>b.date.localeCompare(a.date));
