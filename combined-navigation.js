@@ -176,24 +176,8 @@ if (teamMode) {
 
   const statKeys = ['PTS','REB','AST','STL','BLK','TO','PF','FGM','FGA','3PM','3PA','FTM','FTA'];
   function getStats(events) {
-    const s = Object.fromEntries(statKeys.map(k => [k,0]));
-    for (const e of events) {
-      const made = e.made === true || e.made === 1;
-      const pts = Number(e.points) || 0;
-      if (e.type === 'shot') {
-        if(!e.non_fga){s.FGA++; if (pts === 3) s['3PA']++;}
-        if (made) { s.FGM++; s.PTS += pts; if (pts === 3) s['3PM']++; }
-      } else if (e.type === 'free_throw') {
-        s.FTA++; if (made) { s.FTM++; s.PTS++; }
-      }
-      if (['offensive_rebound','defensive_rebound','team_offensive_rebound','team_defensive_rebound'].includes(e.type)) s.REB++;
-      if (e.type === 'assist') s.AST++;
-      if (e.type === 'steal') s.STL++;
-      if (e.type === 'block') s.BLK++;
-      if (e.type === 'turnover') s.TO++;
-      if (e.type === 'foul') s.PF++;
-    }
-    return s;
+    const s=window.ApexStatCore.summarize(events);
+    return {PTS:s.pts,REB:s.reb,AST:s.ast,STL:s.stl,BLK:s.blk,TO:s.tov,PF:s.pf,FGM:s.fgm,FGA:s.fga,'3PM':s.threeMade,'3PA':s.threeAtt,FTM:s.ftm,FTA:s.fta};
   }
   // Film Room editing uses a separate, permission-checked sequence table.
   // If the migration has not been applied, the list remains read-only and
@@ -207,8 +191,7 @@ if (teamMode) {
     orderById=new Map((response.data||[]).map(e=>[String(e.event_id),Number(e.sort_key)]));
   }
   const isScorer=e=>e.type==='shot'||e.type==='free_throw';
-  const pointsFor=e=>e.made===true||e.made===1 ?
-    (e.type==='free_throw'?1:e.type==='shot'?Number(e.points)||0:0):0;
+  const pointsFor=e=>window.ApexStatCore.score(e);
   const rootFor=(e,all)=>{
     const byId=new Map(all.map(x=>[String(x.id),x]));
     const seen=new Set();let cur=e;
