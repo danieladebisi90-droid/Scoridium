@@ -47,6 +47,30 @@ async function update(activity,nextStatus,{reviewed=false}={}){
  if(error){message('Could not save review: '+error.message);return false;}
  records.set(activity,payload);display();message('');return true;
 }
+
+ async function openManualStats(){
+  const game=await supabaseClient.from('games').select('id,status,team_id').eq('id',gameId).single();
+  if(game.error||!['completed','pending'].includes(game.data?.status)){message('Manual entry is only available for played games.');return;}
+  const [roster,saved,events]=await Promise.all([
+   supabaseClient.from('players').select('id,number,first_name,last_name').eq('team_id',teamId),
+   supabaseClient.from('apexvision_manual_player_stats').select('*').eq('game_id',gameId),
+   supabaseClient.from('game_events').select('id').eq('game_id',gameId).limit(1)
+  ]);
+  if(roster.error||saved.error||events.error){message('Manual stats could not load: '+(roster.error||saved.error||events.error).message);return;}
+  const existing=new Map(saved.data.map(p=>[p.player_id,p]));
+  const dlg=document.createElement('dialog');dlg.style.cssText='width:min(95vw,800px);max-height:85vh;overflow:auto;padding:20px;border:1px solid #789;border-radius:12px;color:inherit;background:Canvas';
+  const h=document.createElement('h2');h.textContent='Manual Stat Entry';dlg.append(h);
+  const note=document.createElement('p');note.textContent='Enter made baskets and personal fouls from your score sheet. Blank fields are not recorded; do not enter guessed attempts or other stats. '+(events.data.length?'Tracked events already exist. Manual values are retained separately for comparison.':'');dlg.append(note);
+  const form=document.createElement('form');const wrap=document.createElement('div');wrap.style.overflowX='auto';const table=document.createElement('table');table.style.cssText='width:100%;border-collapse:collapse';wrap.append(table);form.append(wrap);
+  const header=table.insertRow();for(const v of ['Player','2PM','3PM','FTM','PTS','PF']){const th=document.createElement('th');th.textContent=v;header.append(th);}
+  const inputs=[];const fields=['two_made','three_made','ft_made','personal_fouls'];
+  for(const p of [...roster.data].sort((a,b)=>Number(a.number)-Number(b.number))){const tr=table.insertRow();tr.insertCell().textContent='#'+p.number+' '+p.first_name+' '+p.last_name;const vals={};let points;for(const k of fields){if(k==='personal_fouls'){points=tr.insertCell();}const cell=tr.insertCell(),input=document.createElement('input');input.type='number';input.min='0';input.step='1';input.max=k==='personal_fouls'?'99':'999';input.style.width='64px';input.setAttribute('aria-label',p.number+' '+k);input.value=existing.get(p.id)?.[k]??'';cell.append(input);vals[k]=input;}const refresh=()=>{points.textContent=fields.slice(0,3).every(k=>vals[k].value!=='')?2*Number(vals.two_made.value)+3*Number(vals.three_made.value)+Number(vals.ft_made.value):'—';};Object.values(vals).forEach(el=>el.addEventListener('input',refresh));refresh();inputs.push({p,vals});}
+  const status=document.createElement('p');status.setAttribute('role','status');form.append(status);
+  const save=document.createElement('button');save.type='submit';save.textContent='Save Manual Stats';const close=document.createElement('button');close.type='button';close.textContent='Close';close.onclick=()=>dlg.close();form.append(save,close);
+  form.onsubmit=async ev=>{ev.preventDefault();const rows=[];for(const {p,vals} of inputs){const values=fields.map(k=>vals[k].value);if(values.every(v=>v===''))continue;if(values.some(v=>v==='')){status.textContent='Enter all four values for player #'+p.number+', or leave the row blank.';return;}rows.push({game_id:gameId,player_id:p.id,...Object.fromEntries(fields.map(k=>[k,Number(vals[k].value)])),updated_at:new Date().toISOString()});}if(!rows.length){status.textContent='No stats entered.';return;}save.disabled=true;const result=await supabaseClient.from('apexvision_manual_player_stats').upsert(rows,{onConflict:'game_id,player_id'});save.disabled=false;status.textContent=result.error?'Save failed: '+result.error.message:'Saved '+rows.length+' player rows. Tracked events were not modified.';};
+  dlg.append(form);document.body.append(dlg);dlg.addEventListener('close',()=>dlg.remove(),{once:true});dlg.showModal();
+ }
+
 async function init(){
  if(!gameId||!teamId||!seasonId){message('Open Film Room from Game Hub.');return;}
  if(typeof supabaseClient==='undefined'){message('Supabase unavailable.');return;}
@@ -62,6 +86,7 @@ async function init(){
  // The workflows are available for any authorized completed game. Review metadata
  // is supplementary and must never be a prerequisite for displaying the cards.
  ready=true;display();$('room-cards').hidden=false;
+ const manual=document.createElement('button');manual.type='button';manual.textContent='Manual Stat Entry';manual.style.cssText='display:block;margin:16px auto;padding:12px 20px';manual.addEventListener('click',openManualStats);$('room-cards').after(manual);
  const result=await supabaseClient.from('apexvision_film_room_status').select('activity,status,last_reviewed_at,last_reviewed_by,updated_at').eq('game_id',gameId);
  if(result.error){
   message('Review status could not load ('+result.error.message+'). Tracking options are shown, but saving review status may be unavailable.');
