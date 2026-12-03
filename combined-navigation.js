@@ -176,24 +176,8 @@ if (teamMode) {
 
   const statKeys = ['PTS','REB','AST','STL','BLK','TO','PF','FGM','FGA','3PM','3PA','FTM','FTA'];
   function getStats(events) {
-    const s = Object.fromEntries(statKeys.map(k => [k,0]));
-    for (const e of events) {
-      const made = e.made === true || e.made === 1;
-      const pts = Number(e.points) || 0;
-      if (e.type === 'shot') {
-        if(!e.non_fga){s.FGA++; if (pts === 3) s['3PA']++;}
-        if (made) { s.FGM++; s.PTS += pts; if (pts === 3) s['3PM']++; }
-      } else if (e.type === 'free_throw') {
-        s.FTA++; if (made) { s.FTM++; s.PTS++; }
-      }
-      if (['offensive_rebound','defensive_rebound','team_offensive_rebound','team_defensive_rebound'].includes(e.type)) s.REB++;
-      if (e.type === 'assist') s.AST++;
-      if (e.type === 'steal') s.STL++;
-      if (e.type === 'block') s.BLK++;
-      if (e.type === 'turnover') s.TO++;
-      if (e.type === 'foul') s.PF++;
-    }
-    return s;
+    const s=window.ApexStatCore.summarize(events);
+    return {PTS:s.pts,REB:s.reb,AST:s.ast,STL:s.stl,BLK:s.blk,TO:s.tov,PF:s.pf,FGM:s.fgm,FGA:s.fga,'3PM':s.threeMade,'3PA':s.threeAtt,FTM:s.ftm,FTA:s.fta};
   }
   // Film Room editing uses a separate, permission-checked sequence table.
   // If the migration has not been applied, the list remains read-only and
@@ -207,8 +191,7 @@ if (teamMode) {
     orderById=new Map((response.data||[]).map(e=>[String(e.event_id),Number(e.sort_key)]));
   }
   const isScorer=e=>e.type==='shot'||e.type==='free_throw';
-  const pointsFor=e=>e.made===true||e.made===1 ?
-    (e.type==='free_throw'?1:e.type==='shot'?Number(e.points)||0:0):0;
+  const pointsFor=e=>window.ApexStatCore.score(e);
   const rootFor=(e,all)=>{
     const byId=new Map(all.map(x=>[String(x.id),x]));
     const seen=new Set();let cur=e;
@@ -218,10 +201,27 @@ if (teamMode) {
     return cur;
   };
   const seqValue=e=>orderById.has(String(e.id))?orderById.get(String(e.id)):null;
+  // Use one total ordering, including events that have not yet received a manual key.
+  // A linked non-scoring event cannot change the relative position of existing scoring roots.
+  let sequenceRanks=new Map();
+  function rebuildSequence(events){
+    sequenceRanks=new Map();
+    const periods=new Map();
+    for(const e of events){const p=Number(e.period)||1;if(!periods.has(p))periods.set(p,[]);periods.get(p).push(e);}
+    for(const group of periods.values()){
+      group.sort((a,b)=>String(a.created_at||'').localeCompare(String(b.created_at||''))||String(a.id).localeCompare(String(b.id)));
+      const baseline=new Map(group.map((e,i)=>[String(e.id),(i+1)*1024]));
+      for(const e of group){
+        const root=e.type==='free_throw'?e:rootFor(e,group);
+        const anchor=String(root?.id||e.id);
+        sequenceRanks.set(String(e.id),{key:orderById.get(anchor)??baseline.get(anchor),base:baseline.get(anchor),child:e.id===root?.id?0:1,own:baseline.get(String(e.id))});
+      }
+    }
+  }
   function sequenceSort(a,b){
-    const va=seqValue(a),vb=seqValue(b);
-    if(va!==null&&vb!==null&&va!==vb)return vb-va;
-    return String(b.created_at||b.id||'').localeCompare(String(a.created_at||a.id||''));
+    const x=sequenceRanks.get(String(a.id)),y=sequenceRanks.get(String(b.id));
+    if(x&&y)return y.key-x.key||y.base-x.base||y.child-x.child||y.own-x.own;
+    return String(b.created_at||'').localeCompare(String(a.created_at||''))||String(b.id).localeCompare(String(a.id));
   }
   async function commitOrder(){
     if(!orderReady){api.notify('Apply the Play-by-Play SQL migration first.');return;}
@@ -402,6 +402,7 @@ const list = $('av-cn-play-list');
 list.replaceChildren();
 
 
+rebuildSequence(events);
 const plays = events
   .filter(e => showAll || Number(e.period) === period)
   .slice()

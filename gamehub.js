@@ -2198,9 +2198,13 @@ function renderMobileSelectedDay() {
         const finished = game.status === 'completed';
         const score = finished && game.team_score != null && game.opponent_score != null
             ? ` · ${game.team_score}–${game.opponent_score}` : '';
-        container.appendChild(mobileEventRow(finished ? 'Final Game' : 'Game',
-            `${gameHubTeamName} vs ${game.opponent || 'Opponent'}`,
-            `${game.location || 'Location TBD'}${score}`));
+        const row=mobileEventRow(finished?'Final Game':game.status==='live'?'Live Game':'Game',`${gameHubTeamName} vs ${game.opponent||'Opponent'}`,`${game.location||'Location TBD'}${score}`);
+        const actions=document.createElement('div');actions.className='apex-game-actions';
+        const link=(label,url)=>{const a=document.createElement('a');a.textContent=label;a.href=url;actions.append(a);return a;};
+        const id=encodeURIComponent(game.id);
+        if(finished){link('Box Score','stats.html?gameId='+id);void scMayTrack(game).then(allowed=>{if(allowed&&row.isConnected)link('Film Room','film-room.html?gameId='+id);});}
+        else{const a=link('View Game','watch-game.html?gameId='+id);void scMayTrack(game).then(allowed=>{if(allowed&&row.isConnected){a.textContent=game.status==='live'?'Resume Tracking':'Open Game Tracker';a.href='game.html?gameId='+id;}});}
+        const submit=document.createElement('button');submit.type='button';submit.textContent='Submit Score';submit.setAttribute('data-score-popup-open','');submit.dataset.gameId='?gameId='+id;submit.dataset.matchup=gameHubTeamName+' vs '+(game.opponent||'Opponent');actions.append(submit);row.append(actions);container.append(row);
     }
     for (const event of events) {
         container.appendChild(mobileEventRow(event.event_type || 'Team event',

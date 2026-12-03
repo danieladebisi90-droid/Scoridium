@@ -166,34 +166,8 @@ async function loadSupabaseStatistics() {
    LOAD ALL GAME EVENTS — PAGINATED
    ========================================= */
 
-const events = [];
-const pageSize = 500;
-
-for (let offset = 0; ; offset += pageSize) {
-
-    const { data, error } = await supabaseClient
-        .from("game_events")
-        .select("*")
-        .in("game_id", gameIds)
-        .order("created_at", { ascending: true })
-        .order("id", { ascending: true })
-        .range(offset, offset + pageSize - 1);
-
-    if (error) {
-        console.error(
-            "Statistics events error:",
-            error
-        );
-        return;
-    }
-
-    events.push(...(data || []));
-
-    // We've retrieved the final page.
-    if (!data || data.length < pageSize) {
-        break;
-    }
-}
+let events;
+try{events=await window.ApexStatCore.loadEvents(supabaseClient,gameIds);}catch(error){console.error("Statistics events error:",error);return;}
 
 console.log(
     "Total game events loaded:",
@@ -291,23 +265,20 @@ console.log(
         // Final-score-only games have no player tracking data.
         // Keep them in the record/PPG, but never manufacture zero-value
         // player box scores or treat those zeros as observed performance.
-        const hasRecordedStats=gameEvents.some(e=>[
-          'shot','free_throw','assist','offensive_rebound','defensive_rebound',
-          'steal','block','turnover','foul'
-        ].includes(e.type));
+        const hasRecordedStats=window.ApexStatCore.hasRecordedStats(gameEvents);
 
         const plays = [];
 
         gameEvents.forEach(event => {
             const team = String(event.team ?? "").toLowerCase();
-            const isOurs = ["us", "our", "ours"].includes(team);
+            const isOurs = window.ApexStatCore.isOurs(event);
 
             const type = event.type;
             const made = event.made === true;
             const points = Number(event.points) || 0;
             const period = Number(event.period) || 1;
 
-            if (type === "shot") {
+            if (type === "shot" && !event.non_fga) {
                 shots.push({
                     id: event.id,
                     game_id: game.id,
@@ -340,69 +311,11 @@ console.log(
                 ? playerMap.get(String(event.player_id))
                 : null;
 
-            if (player) {
-                switch (type) {
-                    case "shot":
-                        player.fga++;
-
-                        if (points === 3) {
-                            player.threeAtt++;
-                        }
-
-                        if (made) {
-                            player.fgm++;
-                            player.pts += points;
-
-                            if (points === 3) {
-                                player.threeMade++;
-                            }
-                        }
-                        break;
-
-                    case "free_throw":
-                        player.fta++;
-
-                        if (made) {
-                            player.ftm++;
-                            player.pts++;
-                        }
-                        break;
-
-                    case "offensive_rebound":
-                        player.oreb++;
-                        player.reb++;
-                        break;
-
-                    case "defensive_rebound":
-                        player.dreb++;
-                        player.reb++;
-                        break;
-
-                    case "assist":
-                        player.ast++;
-                        break;
-
-                    case "steal":
-                        player.stl++;
-                        break;
-
-                    case "block":
-                        player.blk++;
-                        break;
-
-                    case "turnover":
-                        player.tov++;
-                        break;
-
-                    case "foul":
-                        player.pf++;
-                        break;
-                }
-            }
+            if (player) window.ApexStatCore.addEvent(player,event);
 
             // Calculate points scored in each period.
             if (period >= 1 && period <= quarters.length) {
-                const score = made === false ? 0 : points;
+                const score = window.ApexStatCore.score(event);
 
                 if (
                     type === "shot" ||
@@ -461,6 +374,9 @@ console.log(
             opponentScore: Number(game.opponent_score) || 0,
             players: hasRecordedStats ? [...playerMap.values()] : [],
             hasRecordedStats,
+            trackedTotals:window.ApexStatCore.summarize(gameEvents.filter(window.ApexStatCore.isOurs)),
+            opponentTotals:window.ApexStatCore.summarize(gameEvents.filter(e=>String(e.team).toLowerCase()==='opponent')),
+            opponentStatsRecorded:window.ApexStatCore.hasRecordedStats(gameEvents.filter(e=>String(e.team).toLowerCase()==='opponent')),
             shots,
             quarters,
             plays,
@@ -567,12 +483,8 @@ function aggregatePlayers(games) {
   return [...map.values()];
 }
 function teamTotals(games) {
-  const players=games.flatMap(g=>g.players), shots=games.flatMap(g=>g.shots);
-  return {gp:games.length,pts:games.reduce((v,g)=>v+g.ourScore,0),allowed:games.reduce((v,g)=>v+g.opponentScore,0),
-    reb:sum(players,'reb'),oreb:sum(players,'oreb'),dreb:sum(players,'dreb'),ast:sum(players,'ast'),
-    stl:sum(players,'stl'),blk:sum(players,'blk'),tov:sum(players,'tov'),pf:sum(players,'pf'),
-    fgm:sum(players,'fgm'),fga:sum(players,'fga'),threeMade:sum(players,'threeMade'),
-    threeAtt:sum(players,'threeAtt'),ftm:sum(players,'ftm'),fta:sum(players,'fta'),shots};
+ const totals=games.flatMap(g=>g.trackedTotals?[g.trackedTotals]:g.players),shots=games.flatMap(g=>g.shots);
+ return {gp:games.length,pts:games.reduce((v,g)=>v+g.ourScore,0),allowed:games.reduce((v,g)=>v+g.opponentScore,0),reb:sum(totals,'reb'),oreb:sum(totals,'oreb'),dreb:sum(totals,'dreb'),ast:sum(totals,'ast'),stl:sum(totals,'stl'),blk:sum(totals,'blk'),tov:sum(totals,'tov'),pf:sum(totals,'pf'),fgm:sum(totals,'fgm'),fga:sum(totals,'fga'),threeMade:sum(totals,'threeMade'),threeAtt:sum(totals,'threeAtt'),ftm:sum(totals,'ftm'),fta:sum(totals,'fta'),shots};
 }
 
 function setView(view) {
@@ -629,7 +541,9 @@ function renderAssistConnections(games){
 
 function renderTeam() {
   const games=filteredGames(), t=teamTotals(games), players=aggregatePlayers(games), gp=t.gp||1;
-  const overview=[['PPG',fmt(t.pts/gp)],['FG%',fmt(pct(t.fgm,t.fga))+'%'],['3P%',fmt(pct(t.threeMade,t.threeAtt))+'%'],['FT%',fmt(pct(t.ftm,t.fta))+'%'],['RPG',fmt(t.reb/gp)],['APG',fmt(t.ast/gp)],['SPG',fmt(t.stl/gp)],['BPG',fmt(t.blk/gp)]];
+  const recordedGames=games.filter(g=>g.hasRecordedStats!==false).length;
+  const statAvg=v=>recordedGames?fmt(v/recordedGames):'—';
+  const overview=[['PPG',fmt(t.pts/gp)],['FG%',fmt(pct(t.fgm,t.fga))+'%'],['3P%',fmt(pct(t.threeMade,t.threeAtt))+'%'],['FT%',fmt(pct(t.ftm,t.fta))+'%'],['RPG',statAvg(t.reb)],['APG',statAvg(t.ast)],['SPG',statAvg(t.stl)],['BPG',statAvg(t.blk)]];
   $('overview-cards').innerHTML=overview.map(([label,val])=>`<div class="metric"><span class="metric-label">${label}</span><div class="metric-value">${val}</div></div>`).join('');
   const rows=[['Points','pts'],['Field Goals Made','fgm'],['Field Goals Attempted','fga'],['Field Goal %','fgpct'],['3-Point Field Goals Made','threeMade'],['3-Point Field Goals Attempted','threeAtt'],['3-Point Percentage','threepct'],['Free Throws Made','ftm'],['Free Throws Attempted','fta'],['Free Throw Percentage','ftpct'],['Rebounds','reb'],['Offensive Rebounds','oreb'],['Defensive Rebounds','dreb'],['Assists','ast'],['Steals','stl'],['Blocks','blk'],['Turnovers','tov'],['Personal Fouls','pf'],['Points Allowed','allowed']];
   $('team-value-heading').textContent='TOTAL';
@@ -637,8 +551,9 @@ function renderTeam() {
     const percent=k.endsWith('pct');
     const v=k==='fgpct'?pct(t.fgm,t.fga):k==='threepct'?pct(t.threeMade,t.threeAtt):k==='ftpct'?pct(t.ftm,t.fta):t[k];
     const left=percent?fmt(v)+'%':v;
-    const right=percent?'—':fmt(v/gp);
-    return `<tr><td>${label}</td><td><strong>${left}</strong></td><td>${right}</td></tr>`;
+    const scoreStat=k==='pts'||k==='allowed';
+    const right=percent?'—':scoreStat?fmt(v/gp):statAvg(v);
+    return `<tr><td>${label}</td><td><strong>${left}</strong></td><td title="${percent?'Percentage from recorded attempts':scoreStat?t.gp:recordedGames} games included">${right}</td></tr>`;
   }).join('');
 
   const q=[0,1,2,3].map(i=>({us:games.reduce((v,g)=>v+number(g.quarters[i]?.us),0)/gp,op:games.reduce((v,g)=>v+number(g.quarters[i]?.opponent),0)/gp}));
@@ -919,8 +834,13 @@ function shootingHTML(g) {
   return `<div class="ring-grid">${[['FG%',t.fgm,t.fga,'#e9ac47'],['3PT%',t.threeMade,t.threeAtt,'#2678e8'],['FT%',t.ftm,t.fta,'#2aa452']].map(([k,m,a,color])=>`<div class="ring-item"><div class="ring" style="background:conic-gradient(${color} ${pct(m,a)}%,#e5eaf0 ${pct(m,a)}%)"><strong>${fmt(pct(m,a))}%</strong></div><b>${k}</b><small>${m}/${a}</small></div>`).join('')}</div>`;
 }
 function playsHTML(g){return `<ul class="play-list">${(g?.plays||[]).map(p=>`<li><strong>${escapeHTML(p.period??'')}</strong> ${escapeHTML(p.description??'')}</li>`).join('')||'<li>No play-by-play recorded</li>'}</ul>`;}
-function compareHTML(g){if(!g)return '';const t=teamTotals([g]);return [['Points',g.ourScore,g.opponentScore],['Rebounds',t.reb,0],['Assists',t.ast,0],['Steals',t.stl,0],['Blocks',t.blk,0]].map(([label,us,opp],i)=>`<div class="comparison"><div class="values"><strong>${label}: ${us}</strong><span>${i===0?opp:'Opponent not tracked'}</span></div><div class="compare-track"><div class="compare-fill" style="width:${i===0?pct(us,us+opp):100}%"></div></div></div>`).join('');}
-function summaryHTML(g,mode){if(mode==='shooting')return shootingHTML(g);if(mode==='plays')return playsHTML(g);if(mode==='compare')return compareHTML(g);return boxHTML(g);}
+function compareHTML(g){
+ if(!g)return '';
+ const t=teamTotals([g]),o=g.opponentTotals;
+ const rows=[['Points',g.ourScore,g.opponentScore],['Rebounds',t.reb,o?.reb],['Assists',t.ast,o?.ast],['Steals',t.stl,o?.stl],['Blocks',t.blk,o?.blk],['Turnovers',t.tov,o?.tov],['Fouls',t.pf,o?.pf]];
+ return rows.map(([label,us,opp])=>{const available=opp!=null&&(label==='Points'||g.opponentStatsRecorded===true);return `<div class="comparison"><div class="values"><strong>${label}: ${us}</strong><span>${available?opp:'Not enough data available'}</span></div>${available?`<div class="compare-track"><div class="compare-fill" style="width:${us+opp?pct(us,us+opp):50}%"></div></div>`:''}</div>`;}).join('');
+}
+function summaryHTML(g,mode){if(g?.hasRecordedStats===false)return '<div class="empty">Not enough data available</div>';if(mode==='shooting')return shootingHTML(g);if(mode==='plays')return playsHTML(g);if(mode==='compare')return compareHTML(g);return boxHTML(g);}
 function renderGames(){
   const games=filteredGames().slice().sort((a,b)=>b.date.localeCompare(a.date));
   $('game-count').textContent=`${games.length} games`;
@@ -929,13 +849,27 @@ function renderGames(){
   $('games-body').innerHTML=games.map(g=>`<tr data-game-id="${escapeHTML(g.id)}" class="${g.id===state.selectedGame?'selected':''}"><td>${escapeHTML(window.scoridiumFullDate?.(g.date)||g.date)}</td><td>${escapeHTML(g.opponent)}</td><td>${escapeHTML(g.location)}</td><td><span class="${g.ourScore>g.opponentScore?'win':'loss'}">${g.ourScore>g.opponentScore?'W':g.ourScore<g.opponentScore?'L':'T'}</span></td><td>${g.ourScore} - ${g.opponentScore}</td></tr>`).join('')||'<tr><td colspan="5" class="empty">No games available</td></tr>';
   const g=selectedGame();$('selected-game-date').textContent=g?.date??'';$('game-score').innerHTML=scoreHTML(g);
   document.querySelectorAll('[data-summary]').forEach(b=>b.classList.toggle('active',b.dataset.summary===state.summary));
-  $('game-summary-content').innerHTML=summaryHTML(g,state.summary);
+  $('game-summary-content').innerHTML=summaryHTML(g,'box'); document.querySelectorAll('[data-summary]').forEach(b=>{b.hidden=true;});
   $('open-game-details').disabled=!g;
+}
+function openCoachReport(){
+ const g=selectedGame();if(!g)return;
+ const popup=window.open('','_blank');if(!popup){alert('Allow pop-ups to open the coaches report.');return;}
+ const esc=escapeHTML, t=teamTotals([g]), o=g.opponentTotals;
+ const rows=[['Points',g.ourScore,g.opponentScore],['Field goals',t.fgm+' / '+t.fga,o?o.fgm+' / '+o.fga:'—'],['3-pointers',t.threeMade+' / '+t.threeAtt,o?o.threeMade+' / '+o.threeAtt:'—'],['Free throws',t.ftm+' / '+t.fta,o?o.ftm+' / '+o.fta:'—'],...['reb','ast','stl','blk','tov','pf'].map((k,i)=>[['Rebounds','Assists','Steals','Blocks','Turnovers','Fouls'][i],t[k],o?.[k]])];
+ const leaders=['pts','reb','ast'].map((k,i)=>{const p=[...g.players].sort((a,b)=>b[k]-a[k])[0];return '<div><small>'+['POINTS','REBOUNDS','ASSISTS'][i]+'</small><strong>'+(p?esc(nameOf(p))+' · '+p[k]:'—')+'</strong></div>';}).join('');
+ const header='<header><b>APEXVISION</b><span>'+esc(g.date)+'</span></header><h1>Coaches Game Report</h1><h2>'+esc(g.team)+' vs '+esc(g.opponent)+' · '+g.ourScore+'–'+g.opponentScore+'</h2>';
+ const comparison='<table><thead><tr><th>Statistic</th><th>'+esc(g.team)+'</th><th>'+esc(g.opponent)+'</th></tr></thead><tbody>'+rows.map(([label,u,v],i)=>'<tr><td>'+esc(label)+'</td><td>'+esc(String(i===0||g.hasRecordedStats!==false?u:'—'))+'</td><td>'+esc(String(i===0||g.opponentStatsRecorded?v??'—':'—'))+'</td></tr>').join('')+'</tbody></table>';
+ const quarter='<table><thead><tr><th>Quarter</th><th>Tracked team</th><th>Opponent</th></tr></thead><tbody>'+g.quarters.map((q,i)=>'<tr><td>'+(i<4?'Q'+(i+1):'OT'+(i-3))+'</td><td>'+q.us+'</td><td>'+q.opponent+'</td></tr>').join('')+'</tbody></table>';
+ const shots=g.shots||[],located=shots.filter(s=>s.x!=null&&s.y!=null);
+ popup.document.open();popup.document.write('<!doctype html><html><head><meta charset="utf-8"><title>ApexVision Coaches Report</title><style>@page{size:A4 landscape;margin:12mm}*{box-sizing:border-box}body{font:13px Arial,sans-serif;color:#17283e;margin:24px}header{display:flex;justify-content:space-between;border-bottom:3px solid #123b78;padding:8px 0;color:#123b78}h1{font-size:24px;margin:12px 0 5px}h2{font-size:18px;margin:8px 0 16px}h3{margin:12px 0 8px}table{width:100%;border-collapse:collapse;table-layout:auto}td,th{padding:7px 5px;border-bottom:1px solid #dbe2ea;text-align:right}th{background:#eaf0f7;color:#123b78}td:first-child,th:first-child{text-align:left}tr{break-inside:avoid}thead{display:table-header-group}.leaders{display:flex;gap:12px}.leaders div{flex:1;background:#eef3f9;padding:12px}.leaders strong{display:block;margin-top:5px}.page{break-before:page}.court-svg{width:100%;max-height:340px;display:block}.charts{display:grid;grid-template-columns:1fr 1fr;gap:16px}.controls{display:flex;gap:12px;margin-bottom:12px}button{padding:8px 14px}small{color:#536478}@media print{body{margin:0}.controls{display:none}section{break-inside:avoid}*{print-color-adjust:exact;-webkit-print-color-adjust:exact}}</style></head><body><div class="controls"><button id="back">Back to Game</button><button id="print">Print / Save PDF</button></div>'+header+'<h3>Game leaders</h3><div class="leaders">'+leaders+'</div><h3>Scoring by quarter</h3>'+quarter+'<section class="page">'+header+'<h3>Detailed box score</h3>'+summaryHTML(g,'box')+'</section><section class="page">'+header+'<h3>Team comparison</h3>'+comparison+'</section><section class="page">'+header+'<h3>Shot locations · '+located.length+' recorded</h3>'+courtSVG(located,'full')+'<small>Made and missed markers; only located shots are displayed.</small><div class="charts"><div><h3>Tracked team</h3>'+courtSVG(located.filter(s=>s.team==='us'),'half')+'</div><div><h3>Opponent</h3>'+courtSVG(located.filter(s=>s.team==='opponent'),'half')+'</div></div></section></body></html>');popup.document.close();
+ popup.document.getElementById('print').onclick=()=>popup.print();popup.document.getElementById('back').onclick=()=>popup.close();
 }
 function renderDetails(){
   const g=selectedGame();$('detail-score').innerHTML=scoreHTML(g);
   document.querySelectorAll('[data-detail]').forEach(b=>b.classList.toggle('active',b.dataset.detail===state.detail));
   if(!g){$('detail-content').innerHTML='<div class="empty">No game selected</div>';return;}
+  if(g.hasRecordedStats===false){$('detail-content').textContent='Not enough data available';return;}
   if(state.detail!=='shooting'){$('detail-content').innerHTML=`<div class="details-table">${summaryHTML(g,state.detail)}</div>`;return;}
   const players=[...g.players];
   const filterSelect=(id,opts,value)=>`<select id="${id}">${opts.map(([v,label])=>`<option value="${escapeHTML(v)}" ${v===value?'selected':''}>${escapeHTML(label)}</option>`).join('')}</select>`;
@@ -1431,6 +1365,7 @@ function init(){
   document.querySelectorAll('[data-summary]').forEach(b=>b.addEventListener('click',()=>{state.summary=b.dataset.summary;renderGames();}));
   $('close-game-summary')?.addEventListener('click',()=>{state.gameSummaryExpanded=false;renderGames();});
   $('open-game-details').addEventListener('click',()=>{state.detail='box';setView('details');});
+  $('open-coach-report')?.addEventListener('click',openCoachReport);
   $('back-to-games').addEventListener('click',()=>setView('games'));
   document.querySelectorAll('[data-detail]').forEach(b=>b.addEventListener('click',()=>{state.detail=b.dataset.detail;renderDetails();}));
   $('detail-content').addEventListener('click',e=>{const b=e.target.closest('[data-court]');if(b){state.courtMode=b.dataset.court;renderDetails();}});
