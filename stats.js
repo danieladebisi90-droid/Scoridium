@@ -278,7 +278,7 @@ console.log(
             const points = Number(event.points) || 0;
             const period = Number(event.period) || 1;
 
-            if (type === "shot") {
+            if (type === "shot" && !event.non_fga) {
                 shots.push({
                     id: event.id,
                     game_id: game.id,
@@ -374,6 +374,8 @@ console.log(
             opponentScore: Number(game.opponent_score) || 0,
             players: hasRecordedStats ? [...playerMap.values()] : [],
             hasRecordedStats,
+            trackedTotals:window.ApexStatCore.summarize(gameEvents.filter(window.ApexStatCore.isOurs)),
+            opponentTotals:window.ApexStatCore.summarize(gameEvents.filter(e=>String(e.team).toLowerCase()==='opponent')),
             shots,
             quarters,
             plays,
@@ -480,12 +482,8 @@ function aggregatePlayers(games) {
   return [...map.values()];
 }
 function teamTotals(games) {
-  const players=games.flatMap(g=>g.players), shots=games.flatMap(g=>g.shots);
-  return {gp:games.length,pts:games.reduce((v,g)=>v+g.ourScore,0),allowed:games.reduce((v,g)=>v+g.opponentScore,0),
-    reb:sum(players,'reb'),oreb:sum(players,'oreb'),dreb:sum(players,'dreb'),ast:sum(players,'ast'),
-    stl:sum(players,'stl'),blk:sum(players,'blk'),tov:sum(players,'tov'),pf:sum(players,'pf'),
-    fgm:sum(players,'fgm'),fga:sum(players,'fga'),threeMade:sum(players,'threeMade'),
-    threeAtt:sum(players,'threeAtt'),ftm:sum(players,'ftm'),fta:sum(players,'fta'),shots};
+ const totals=games.flatMap(g=>g.trackedTotals?[g.trackedTotals]:g.players),shots=games.flatMap(g=>g.shots);
+ return {gp:games.length,pts:games.reduce((v,g)=>v+g.ourScore,0),allowed:games.reduce((v,g)=>v+g.opponentScore,0),reb:sum(totals,'reb'),oreb:sum(totals,'oreb'),dreb:sum(totals,'dreb'),ast:sum(totals,'ast'),stl:sum(totals,'stl'),blk:sum(totals,'blk'),tov:sum(totals,'tov'),pf:sum(totals,'pf'),fgm:sum(totals,'fgm'),fga:sum(totals,'fga'),threeMade:sum(totals,'threeMade'),threeAtt:sum(totals,'threeAtt'),ftm:sum(totals,'ftm'),fta:sum(totals,'fta'),shots};
 }
 
 function setView(view) {
@@ -833,7 +831,7 @@ function shootingHTML(g) {
 }
 function playsHTML(g){return `<ul class="play-list">${(g?.plays||[]).map(p=>`<li><strong>${escapeHTML(p.period??'')}</strong> ${escapeHTML(p.description??'')}</li>`).join('')||'<li>No play-by-play recorded</li>'}</ul>`;}
 function compareHTML(g){if(!g)return '';const t=teamTotals([g]);return [['Points',g.ourScore,g.opponentScore],['Rebounds',t.reb,0],['Assists',t.ast,0],['Steals',t.stl,0],['Blocks',t.blk,0]].map(([label,us,opp],i)=>`<div class="comparison"><div class="values"><strong>${label}: ${us}</strong><span>${i===0?opp:'Opponent not tracked'}</span></div><div class="compare-track"><div class="compare-fill" style="width:${i===0?pct(us,us+opp):100}%"></div></div></div>`).join('');}
-function summaryHTML(g,mode){if(mode==='shooting')return shootingHTML(g);if(mode==='plays')return playsHTML(g);if(mode==='compare')return compareHTML(g);return boxHTML(g);}
+function summaryHTML(g,mode){if(g?.hasRecordedStats===false)return '<div class="empty">Not enough data available</div>';if(mode==='shooting')return shootingHTML(g);if(mode==='plays')return playsHTML(g);if(mode==='compare')return compareHTML(g);return boxHTML(g);}
 function renderGames(){
   const games=filteredGames().slice().sort((a,b)=>b.date.localeCompare(a.date));
   $('game-count').textContent=`${games.length} games`;
@@ -842,13 +840,14 @@ function renderGames(){
   $('games-body').innerHTML=games.map(g=>`<tr data-game-id="${escapeHTML(g.id)}" class="${g.id===state.selectedGame?'selected':''}"><td>${escapeHTML(window.scoridiumFullDate?.(g.date)||g.date)}</td><td>${escapeHTML(g.opponent)}</td><td>${escapeHTML(g.location)}</td><td><span class="${g.ourScore>g.opponentScore?'win':'loss'}">${g.ourScore>g.opponentScore?'W':g.ourScore<g.opponentScore?'L':'T'}</span></td><td>${g.ourScore} - ${g.opponentScore}</td></tr>`).join('')||'<tr><td colspan="5" class="empty">No games available</td></tr>';
   const g=selectedGame();$('selected-game-date').textContent=g?.date??'';$('game-score').innerHTML=scoreHTML(g);
   document.querySelectorAll('[data-summary]').forEach(b=>b.classList.toggle('active',b.dataset.summary===state.summary));
-  $('game-summary-content').innerHTML=summaryHTML(g,state.summary);
+  $('game-summary-content').innerHTML=summaryHTML(g,'box'); document.querySelectorAll('[data-summary]').forEach(b=>{b.hidden=true;});
   $('open-game-details').disabled=!g;
 }
 function renderDetails(){
   const g=selectedGame();$('detail-score').innerHTML=scoreHTML(g);
   document.querySelectorAll('[data-detail]').forEach(b=>b.classList.toggle('active',b.dataset.detail===state.detail));
   if(!g){$('detail-content').innerHTML='<div class="empty">No game selected</div>';return;}
+  if(g.hasRecordedStats===false){$('detail-content').textContent='Not enough data available';return;}
   if(state.detail!=='shooting'){$('detail-content').innerHTML=`<div class="details-table">${summaryHTML(g,state.detail)}</div>`;return;}
   const players=[...g.players];
   const filterSelect=(id,opts,value)=>`<select id="${id}">${opts.map(([v,label])=>`<option value="${escapeHTML(v)}" ${v===value?'selected':''}>${escapeHTML(label)}</option>`).join('')}</select>`;
