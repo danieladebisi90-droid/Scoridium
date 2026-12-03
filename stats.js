@@ -852,6 +852,19 @@ function renderGames(){
   $('game-summary-content').innerHTML=summaryHTML(g,'box'); document.querySelectorAll('[data-summary]').forEach(b=>{b.hidden=true;});
   $('open-game-details').disabled=!g;
 }
+function openCoachReport(){
+ const g=selectedGame();if(!g)return;
+ const popup=window.open('','_blank');if(!popup){alert('Allow pop-ups to open the coaches report.');return;}
+ const esc=escapeHTML, t=teamTotals([g]), o=g.opponentTotals;
+ const rows=[['Points',g.ourScore,g.opponentScore],['Field goals',t.fgm+' / '+t.fga,o?o.fgm+' / '+o.fga:'—'],['3-pointers',t.threeMade+' / '+t.threeAtt,o?o.threeMade+' / '+o.threeAtt:'—'],['Free throws',t.ftm+' / '+t.fta,o?o.ftm+' / '+o.fta:'—'],...['reb','ast','stl','blk','tov','pf'].map((k,i)=>[['Rebounds','Assists','Steals','Blocks','Turnovers','Fouls'][i],t[k],o?.[k]])];
+ const leaders=['pts','reb','ast'].map((k,i)=>{const p=[...g.players].sort((a,b)=>b[k]-a[k])[0];return '<div><small>'+['POINTS','REBOUNDS','ASSISTS'][i]+'</small><strong>'+(p?esc(nameOf(p))+' · '+p[k]:'—')+'</strong></div>';}).join('');
+ const header='<header><b>APEXVISION</b><span>'+esc(g.date)+'</span></header><h1>Coaches Game Report</h1><h2>'+esc(g.team)+' vs '+esc(g.opponent)+' · '+g.ourScore+'–'+g.opponentScore+'</h2>';
+ const comparison='<table><thead><tr><th>Statistic</th><th>'+esc(g.team)+'</th><th>'+esc(g.opponent)+'</th></tr></thead><tbody>'+rows.map(([label,u,v],i)=>'<tr><td>'+esc(label)+'</td><td>'+esc(String(i===0||g.hasRecordedStats!==false?u:'—'))+'</td><td>'+esc(String(i===0||g.opponentStatsRecorded?v??'—':'—'))+'</td></tr>').join('')+'</tbody></table>';
+ const quarter='<table><thead><tr><th>Quarter</th><th>Tracked team</th><th>Opponent</th></tr></thead><tbody>'+g.quarters.map((q,i)=>'<tr><td>'+(i<4?'Q'+(i+1):'OT'+(i-3))+'</td><td>'+q.us+'</td><td>'+q.opponent+'</td></tr>').join('')+'</tbody></table>';
+ const shots=g.shots||[],located=shots.filter(s=>s.x!=null&&s.y!=null);
+ popup.document.open();popup.document.write('<!doctype html><html><head><meta charset="utf-8"><title>ApexVision Coaches Report</title><style>@page{size:A4 landscape;margin:12mm}*{box-sizing:border-box}body{font:13px Arial,sans-serif;color:#17283e;margin:24px}header{display:flex;justify-content:space-between;border-bottom:3px solid #123b78;padding:8px 0;color:#123b78}h1{font-size:24px;margin:12px 0 5px}h2{font-size:18px;margin:8px 0 16px}h3{margin:12px 0 8px}table{width:100%;border-collapse:collapse;table-layout:auto}td,th{padding:7px 5px;border-bottom:1px solid #dbe2ea;text-align:right}th{background:#eaf0f7;color:#123b78}td:first-child,th:first-child{text-align:left}tr{break-inside:avoid}thead{display:table-header-group}.leaders{display:flex;gap:12px}.leaders div{flex:1;background:#eef3f9;padding:12px}.leaders strong{display:block;margin-top:5px}.page{break-before:page}.court-svg{width:100%;max-height:340px;display:block}.charts{display:grid;grid-template-columns:1fr 1fr;gap:16px}.controls{display:flex;gap:12px;margin-bottom:12px}button{padding:8px 14px}small{color:#536478}@media print{body{margin:0}.controls{display:none}section{break-inside:avoid}*{print-color-adjust:exact;-webkit-print-color-adjust:exact}}</style></head><body><div class="controls"><button id="back">Back to Game</button><button id="print">Print / Save PDF</button></div>'+header+'<h3>Game leaders</h3><div class="leaders">'+leaders+'</div><h3>Scoring by quarter</h3>'+quarter+'<section class="page">'+header+'<h3>Detailed box score</h3>'+summaryHTML(g,'box')+'</section><section class="page">'+header+'<h3>Team comparison</h3>'+comparison+'</section><section class="page">'+header+'<h3>Shot locations · '+located.length+' recorded</h3>'+courtSVG(located,'full')+'<small>Made and missed markers; only located shots are displayed.</small><div class="charts"><div><h3>Tracked team</h3>'+courtSVG(located.filter(s=>s.team==='us'),'half')+'</div><div><h3>Opponent</h3>'+courtSVG(located.filter(s=>s.team==='opponent'),'half')+'</div></div></section></body></html>');popup.document.close();
+ popup.document.getElementById('print').onclick=()=>popup.print();popup.document.getElementById('back').onclick=()=>popup.close();
+}
 function renderDetails(){
   const g=selectedGame();$('detail-score').innerHTML=scoreHTML(g);
   document.querySelectorAll('[data-detail]').forEach(b=>b.classList.toggle('active',b.dataset.detail===state.detail));
@@ -1352,6 +1365,7 @@ function init(){
   document.querySelectorAll('[data-summary]').forEach(b=>b.addEventListener('click',()=>{state.summary=b.dataset.summary;renderGames();}));
   $('close-game-summary')?.addEventListener('click',()=>{state.gameSummaryExpanded=false;renderGames();});
   $('open-game-details').addEventListener('click',()=>{state.detail='box';setView('details');});
+  $('open-coach-report')?.addEventListener('click',openCoachReport);
   $('back-to-games').addEventListener('click',()=>setView('games'));
   document.querySelectorAll('[data-detail]').forEach(b=>b.addEventListener('click',()=>{state.detail=b.dataset.detail;renderDetails();}));
   $('detail-content').addEventListener('click',e=>{const b=e.target.closest('[data-court]');if(b){state.courtMode=b.dataset.court;renderDetails();}});
